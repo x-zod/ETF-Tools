@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ETF/股票 与 期货跨期 价差参考工具</title>
+<script src="https://fastly.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --buy: #ef4444;
+    --sell: #22c55e;
+    --border: #334155;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); }
+  .container { max-width: 1200px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 10px; }
+  h1 { font-size: 1.3rem; margin: 0; color: var(--accent); }
+  .badge { font-size: 0.8rem; padding: 5px 12px; border-radius: 6px; background: #0284c726; color: #7dd3fc; border: 1px solid #0284c7; }
+  .badge.err { background: #ef444426; color: #fca5a5; border-color: #ef4444; }
+  .badge.warn { background: #fbbf2426; color: #fcd34d; border-color: #fbbf24; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end; }
+  label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 5px; }
+  select, input, button {
+    width: 100%; padding: 9px 11px; border-radius: 6px; border: 1px solid var(--border);
+    background: #0f172a; color: var(--text); font-size: 0.88rem;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button { background: var(--accent); color: #0f172a; font-weight: 700; cursor: pointer; border: none; transition: 0.2s; }
+  button:hover { opacity: 0.9; }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  .hidden { display: none !important; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  .stat-box { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .stat-title { font-size: 0.78rem; color: var(--muted); }
+  .stat-val { font-size: 1.28rem; font-weight: 700; margin-top: 6px; }
+  .up { color: var(--buy); }
+  .down { color: var(--sell); }
+  .chart-wrap { position: relative; height: 400px; width: 100%; }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.85rem; }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; }
+  .tag-buy { color: var(--buy); font-weight: 700; }
+  .tag-sell { color: var(--sell); font-weight: 700; }
+  .notice { font-size: 0.78rem; color: var(--muted); margin-top: 10px; line-height: 1.6; }
+  .notice strong { color: #cbd5e1; }
+  .quick-tags { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 0.78rem; color: var(--muted); }
+  .q-tag { background: #0f172a; border: 1px solid var(--border); color: #cbd5e1; padding: 3px 9px; border-radius: 4px; cursor: pointer; }
+  .q-tag:hover { border-color: var(--accent); color: var(--accent); }
+  .empty { text-align: center; color: var(--muted); padding: 26px 0; font-size: 0.85rem; }
+  @media (max-width: 768px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    body { padding: 12px; }
+    .chart-wrap { height: 300px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>ETF/股票 与 期货跨期 · 价差参考工具</h1>
+    <span id="dataSourceBadge" class="badge">等待拉取数据</span>
+  </header>
+
+  <div class="panel">
+    <div class="controls">
+      <div>
+        <label>策略模式</label>
+        <select id="strategyMode" onchange="switchMode()">
+          <option value="etf">ETF / 股票 · 均线偏离回归</option>
+          <option value="futures">期货双合约 · 跨期价差回归</option>
+        </select>
+      </div>
+
+      <div id="etfInputGroup">
+        <label>代码（6位，或 市场ID.代码）</label>
+        <input type="text" id="customStockCode" value="513100" placeholder="如 513100 / 1.513100" />
+      </div>
+
+      <div id="futNearGroup" class="hidden">
+        <label>近月合约 secid</label>
+        <input type="text" id="futNearCode" value="113.rbm" placeholder="如 113.rb2605" />
+      </div>
+      <div id="futFarGroup" class="hidden">
+        <label>远月合约 secid</label>
+        <input type="text" id="futFarCode" value="113.rbs" placeholder="如 113.rb2610" />
+      </div>
+
+      <div>
+        <label id="maPeriodLabel">均线周期（日）</label>
+        <input type="number" id="maPeriod" value="20" min="5" max="120" />
+      </div>
+
+      <div>
+        <label id="thresholdLabel">偏离阈值（%）</label>
+        <input type="number" id="thresholdVal" value="2.2" step="0.1" min="0.1" max="30" />
+      </div>
+
+      <div>
+        <label id="costLabel">单边成本（%）</label>
+        <input type="number" id="costVal" value="0.05" step="0.01" min="0" max="2" />
+      </div>
+
+      <div>
+        <button id="runBtn" onclick="loadMarketData()">拉取数据并计算</button>
+      </div>
+    </div>
+
+    <div id="etfQuickTags" class="quick-tags">
+      <span>快捷品种：</span>
+      <span class="q-tag" onclick="setEtfCode('513100')">纳指ETF 513100</span>
+      <span class="q-tag" onclick="setEtfCode('518880')">黄金ETF 518880</span>
+      <span class="q-tag" onclick="setEtfCode('510300')">沪深300ETF 510300</span>
+      <span class="q-tag" onclick="setEtfCode('159915')">创业板ETF 159915</span>
+      <span class="q-tag" onclick="setEtfCode('600519')">贵州茅台 600519</span>
+    </div>
+
+    <div id="futQuickTags" class="quick-tags hidden">
+      <span>快捷组合：</span>
+      <span class="q-tag" onclick="setFutPair('113.rbm','113.rbs')">螺纹 主连 vs 次主连</span>
+      <span class="q-tag" onclick="setFutPair('113.cum','113.cus')">沪铜 主连 vs 次主连</span>
+      <span class="q-tag" onclick="setFutPair('113.agm','113.ags')">沪银 主连 vs 次主连</span>
+      <span class="q-tag" onclick="setFutPair('114.im','114.ims')">铁矿 主连 vs 次主连</span>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat-box">
+      <div class="stat-title">历史交易次数</div>
+      <div class="stat-val" id="tradeCount">-</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-title">胜率</div>
+      <div class="stat-val" id="winRate">-</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-title" id="returnTitle">累计收益</div>
+      <div class="stat-val" id="totalReturn">-</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-title">最新交易日参考</div>
+      <div class="stat-val" id="latestSignal">-</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="chart-wrap"><canvas id="arbitrageChart"></canvas></div>
+    <div class="notice" id="logicNotice"></div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0; font-size:1rem;">历史信号明细</h3>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>日期</th>
+            <th>动作</th>
+            <th id="colPriceHeader">参考成交价</th>
+            <th id="colBaseHeader">均线基准</th>
+            <th id="colDevHeader">偏离(%)</th>
+            <th>单次盈亏</th>
+          </tr>
+        </thead>
+        <tbody id="signalTableBody">
+          <tr><td colspan="6" class="empty">尚未加载数据</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notice">
+      所有信号按 <strong>T 日收盘出信号、T+1 开盘成交</strong> 模拟，已扣除单边成本；
+      期货价差为近月收盘价减远月收盘价，点数盈亏未折算保证金收益率。
+      <strong>主连/次主连是拼接序列，换月处有跳空</strong>，做真实跨期请填固定合约（如 113.rb2605 / 113.rb2610）。
+      本工具仅做历史统计，不构成投资建议。
+    </div>
+  </div>
+</div>
+
+<script>
+/* ==================== 基础工具 ==================== */
+const $ = (id) => document.getElementById(id);
+const nf = (v, d) => (v === null || v === undefined || !isFinite(v)) ? '-' : Number(v).toFixed(d);
+
+function meanAt(arr, end, n) {
+  let s = 0;
+  for (let i = end - n; i < end; i++) s += arr[i];
+  return s / n;
+}
+function stdAt(arr, end, n) {
+  const m = meanAt(arr, end, n);
+  let s = 0;
+  for (let i = end - n; i < end; i++) s += (arr[i] - m) * (arr[i] - m);
+  return Math.sqrt(s / n);
+}
+
+/* ==================== 数据层 ==================== */
+function jsonp(url, timeout) {
+  timeout = timeout || 12000;
+  return new Promise((resolve, reject) => {
+    const cb = 'emcb_' + Math.random().toString(36).slice(2, 10);
+    const script = document.createElement('script');
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      cleanup();
+      reject(new Error('请求超时'));
+    }, timeout);
+    function cleanup() {
+      clearTimeout(timer);
+      try { delete window[cb]; } catch (e) { window[cb] = undefined; }
+      if (script.parentNode) script.parentNode.removeChild(script);
+    }
+    window[cb] = (payload) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      resolve(payload);
+    };
+    script.onerror = () => {
+      if (done) return;
+      done = true;
+      cleanup();
+      reject(new Error('网络请求失败'));
+    };
+    script.src = url + '&cb=' + cb;
+    document.body.appendChild(script);
+  });
+}
+
+async function fetchKline(secid, fqt, lmt) {
+  const url = 'https://push2his.eastmoney.com/api/qt/stock/kline/get'
+    + '?secid=' + encodeURIComponent(secid)
+    + '&fields1=f1,f2,f3,f4,f5,f6'
+    + '&fields2=f51,f52,f53,f54,f55,f56'
+    + '&klt=101&fqt=' + fqt + '&end=20500101&lmt=' + lmt
+    + '&ut=fa5fd1943c7b386f172d6893dbfba10b';
+  const d = await jsonp(url);
+  if (!d || !d.data || !Array.isArray(d.data.klines) || d.data.klines.length === 0) {
+    throw new Error('未取到数据，检查代码是否正确');
+  }
+  const rows = d.data.klines.map((k) => {
+    const p = k.split(',');
+    return { date: p[0], open: +p[1], close: +p[2], high: +p[3], low: +p[4], vol: +p[5] };
+  });
+  return { name: d.data.name, code: d.data.code, market: d.data.market, rows: rows };
+}
+
+function resolveStockSecId(raw) {
+  const code = String(raw || '').trim();
+  if (!code) throw new Error('请输入代码');
+  if (code.indexOf('.') > -1) return code;
+  if (/^[56]/.test(code)) return '1.' + code;
+  if (/^[0-3]/.test(code)) return '0.' + code;
+  if (/^[489]/.test(code)) return '0.' + code;
+  throw new Error('无法识别的代码格式');
+}
+
+/* ==================== 图表 ==================== */
+let chartInstance = null;
+
+function drawChart(cfg) {
+  const ctx = $('arbitrageChart');
+  if (chartInstance) { chartInstance.destroy(); chartInstance = null; }
+  if (typeof Chart === 'undefined') {
+    $('dataSourceBadge').textContent = '图表库加载失败，仅显示表格数据';
+    $('dataSourceBadge').className = 'badge warn';
+    return;
+  }
+  chartInstance = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: cfg.labels,
+      datasets: [
+        {
+          label: cfg.mainLabel,
+          data: cfg.main,
+          borderColor: '#38bdf8',
+          backgroundColor: 'rgba(56,189,248,0.08)',
+          borderWidth: 1.6,
+          pointRadius: 0,
+          tension: 0.15,
+          fill: true
+        },
+        {
+          label: cfg.baseLabel,
+          data: cfg.base,
+          borderColor: '#fbbf24',
+          borderWidth: 1.3,
+          borderDash: [5, 4],
+          pointRadius: 0,
+          tension: 0.15
+        },
+        {
+          label: '买入',
+          data: cfg.buyPts,
+          borderColor: '#ef4444',
+          backgroundColor: '#ef4444',
+          pointRadius: 5,
+          pointHoverRadius: 7,
+          showLine: false
+        },
+        {
+          label: '卖出',
+          data: cfg.sellPts,
+          borderColor: '#22c55e',
+          backgroundColor: '#22c55e',
+          pointRadius: 5,
+          pointHoverRadius: 7,
+          showLine: false
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { labels: { color: '#94a3b8', boxWidth: 12, font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            label: (c) => c.dataset.label + ': ' + nf(c.parsed.y, 3)
+          }
+        }
+      },
+      scales: {
+        x: {
+          ticks: { color: '#64748b', maxTicksLimit: 10, font: { size: 10 } },
+          grid: { color: 'rgba(51,65,85,0.5)' }
+        },
+        y: {
+          ticks: { color: '#64748b', font: { size: 10 } },
+          grid: { color: 'rgba(51,65,85,0.5)' }
+        }
+      }
+    }
+  });
+}
+
+/* ==================== 渲染 ==================== */
+function renderStats(s) {
+  $('tradeCount').textContent = s.count;
+  $('winRate').textContent = s.winRate;
+  $('totalReturn').textContent = s.totalReturn;
+  $('totalReturn').className = 'stat-val ' + (s.returnUp === null ? '' : (s.returnUp ? 'up' : 'down'));
+  $('latestSignal').textContent = s.latest;
+  $('latestSignal').className = 'stat-val ' + (s.latestClass || '');
+}
+
+function renderTable(headers, rows) {
+  $('colPriceHeader').textContent = headers[2];
+  $('colBaseHeader').textContent = headers[3];
+  $('colDevHeader').textContent = headers[4];
+  const body = $('signalTableBody');
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="6" class="empty">该区间内没有触发信号，可调小阈值或缩短均线周期</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map((r) => {
+    const cls = r.action.indexOf('买') > -1 ? 'tag-buy' : 'tag-sell';
+    const pnlCls = r.pnl > 0 ? 'up' : (r.pnl < 0 ? 'down' : '');
+    return '<tr>'
+      + '<td>' + r.date + '</td>'
+      + '<td class="' + cls + '">' + r.action + '</td>'
+      + '<td>' + r.price + '</td>'
+      + '<td>' + r.base + '</td>'
+      + '<td>' + r.dev + '</td>'
+      + '<td class="' + pnlCls + '">' + r.pnlText + '</td>'
+      + '</tr>';
+  }).join('');
+}
+
+function setBadge(text, cls) {
+  const b = $('dataSourceBadge');
+  b.textContent = text;
+  b.className = 'badge' + (cls ? ' ' + cls : '');
+}
+
+/* ==================== 模式切换 ==================== */
+function switchMode() {
+  const isEtf = $('strategyMode').value === 'etf';
+  $('etfInputGroup').classList.toggle('hidden', !isEtf);
+  $('etfQuickTags').classList.toggle('hidden', !isEtf);
+  $('futNearGroup').classList.toggle('hidden', isEtf);
+  $('futFarGroup').classList.toggle('hidden', isEtf);
+  $('futQuickTags').classList.toggle('hidden', isEtf);
+
+  if (isEtf) {
+    $('thresholdLabel').textContent = '偏离阈值（%）';
+    $('thresholdVal').value = '2.2';
+    $('thresholdVal').step = '0.1';
+    $('costLabel').textContent = '单边成本（%）';
+    $('costVal').value = '0.05';
+    $('costVal').step = '0.01';
+    $('returnTitle').textContent = '累计收益率（复利）';
+    $('logicNotice').innerHTML = '<strong>ETF/股票模式</strong>：用前 N 日收盘价算均线（不含当日），'
+      + '当日收盘低于均线超过阈值即视为超跌，次日开盘买入；价格回到均线之上则次日开盘卖出。'
+      + '只做多，不做空。';
+  } else {
+    $('thresholdLabel').textContent = '价差偏离（标准差倍数）';
+    $('thresholdVal').value = '1.5';
+    $('thresholdVal').step = '0.1';
+    $('costLabel').textContent = '单边成本（点数）';
+    $('costVal').value = '1';
+    $('costVal').step = '0.5';
+    $('returnTitle').textContent = '累计价差点数';
+    $('logicNotice').innerHTML = '<strong>期货跨期模式</strong>：价差 = 近月收盘 − 远月收盘，用前 N 日算均值与标准差。'
+      + 'z 值跌破 −k 时买入价差（多近空远），涨破 +k 时卖出价差（空近多远），z 回到 0 附近平仓。'
+      + '信号次日按两腿开盘价之差成交。';
+  }
+  updateHeaders(isEtf);
+}
+
+function updateHeaders(isEtf) {
+  $('colPriceHeader').textContent = isEtf ? '成交价' : '价差';
+  $('colBaseHeader').textContent = isEtf ? '均线基准' : '价差均值';
+  $('colDevHeader').textContent = isEtf ? '偏离(%)' : 'z 值';
+}
+
+function setEtfCode(code) {
+  $('customStockCode').value = code;
+  loadMarketData();
+}
+function setFutPair(nearCode, farCode) {
+  $('futNearCode').value = nearCode;
+  $('futFarCode').value = farCode;
+  loadMarketData();
+}
+
+/* ==================== ETF 回测 ==================== */
+function runEtf(rows, N, thr, costPct) {
+  const closes = rows.map((r) => r.close);
+  const maSeries = [];
+  const devSeries = [];
+  for (let i = 0; i < closes.length; i++) {
+    if (i < N) { maSeries.push(null); devSeries.push(null); continue; }
+    const ma = meanAt(closes, i, N);
+    maSeries.push(ma);
+    devSeries.push((closes[i] - ma) / ma * 100);
+  }
+
+  const trades = [];
+  const legs = [];
+  let pos = null;
+  let pending = null;
+
+  for (let i = N; i < closes.length; i++) {
+    // 执行上一根的挂单
+    if (pending) {
+      const px = rows[i].open;
+      if (pending === 'buy' && !pos) {
+        pos = { idx: i, price: px, date: rows[i].date };
+        legs.push({ date: rows[i].date, action: '买入', price: px, base: maSeries[i], dev: devSeries[i], pnl: null });
+      } else if (pending === 'sell' && pos) {
+        const ret = (px / pos.price - 1) * 100 - 2 * costPct;
+        trades.push({ in: pos, out: { price: px, date: rows[i].date }, ret: ret });
+        legs.push({ date: rows[i].date, action: '卖出', price: px, base: maSeries[i], dev: devSeries[i], pnl: ret });
+        pos = null;
+      }
+      pending = null;
+    }
+
+    const ma = maSeries[i];
+    const dev = devSeries[i];
+    if (ma === null) continue;
+
+    if (!pos && !pending && dev <= -thr) pending = 'buy';
+    else if (pos && dev >= 0) pending = 'sell';
+  }
+
+  // 统计
+  const wins = trades.filter((t) => t.ret > 0).length;
+  let cum = 1;
+  trades.forEach((t) => { cum *= (1 + t.ret / 100); });
+  const cumRet = (cum - 1) * 100;
+
+  const last = closes.length - 1;
+  const lastDev = devSeries[last];
+  let latest = '观望';
+  let latestClass = '';
+  if (pos) {
+    const floatRet = (closes[last] / pos.price - 1) * 100;
+    latest = '持仓中 ' + (floatRet >= 0 ? '+' : '') + nf(floatRet, 2) + '%';
+    latestClass = floatRet >= 0 ? 'up' : 'down';
+  } else if (lastDev !== null && lastDev <= -thr) {
+    latest = '超跌 ' + nf(lastDev, 2) + '% → 可关注买入';
+    latestClass = 'up';
+  } else if (lastDev !== null && lastDev >= 0) {
+    latest = '高于均线 ' + nf(lastDev, 2) + '% → 不介入';
+    latestClass = 'down';
+  } else if (lastDev !== null) {
+    latest = '偏离 ' + nf(lastDev, 2) + '% → 未达阈值';
+  }
+
+  return {
+    maSeries: maSeries,
+    devSeries: devSeries,
+    legs: legs,
+    count: trades.length,
+    winRate: trades.length ? nf(wins / trades.length * 100, 1) + '%' : '-',
+    totalReturn: trades.length ? (cumRet >= 0 ? '+' : '') + nf(cumRet, 2) + '%' : '-',
+    returnUp: trades.length ? cumRet >= 0 : null,
+    latest: latest,
+    latestClass: latestClass,
+    openPos: pos
+  };
+}
+
+/* ==================== 期货跨期回测 ==================== */
+function runFutures(near, far, N, k, costPts) {
+  const farMap = new Map(far.rows.map((r) => [r.date, r]));
+  const series = [];
+  near.rows.forEach((r) => {
+    const f = farMap.get(r.date);
+    if (f) series.push({ date: r.date, spread: r.close - f.close, openSpread: r.open - f.open });
+  });
+  if (series.length < N + 5) throw new Error('两腿重叠交易日不足，无法计算');
+
+  const spreads = series.map((s) => s.spread);
+  const meanS = [];
+  const stdS = [];
+  const zS = [];
+  for (let i = 0; i < spreads.length; i++) {
+    if (i < N) { meanS.push(null); stdS.push(null); zS.push(null); continue; }
+    const m = meanAt(spreads, i, N);
+    const sd = stdAt(spreads, i, N);
+    meanS.push(m);
+    stdS.push(sd);
+    zS.push(sd === 0 ? 0 : (spreads[i] - m) / sd);
+  }
+
+  const trades = [];
+  const legs = [];
+  let pos = null; // {dir: 1 多价差 / -1 空价差, price, date}
+  let pending = null;
+
+  for (let i = N; i < series.length; i++) {
+    if (pending) {
+      const px = series[i].openSpread;
+      if (pending.type === 'open') {
+        pos = { dir: pending.dir, price: px, date: series[i].date };
+        legs.push({
+          date: series[i].date,
+          action: pending.dir === 1 ? '买入价差' : '卖出价差',
+          price: px, base: meanS[i], dev: zS[i], pnl: null
+        });
+      } else if (pending.type === 'close' && pos) {
+        const pnl = (px - pos.price) * pos.dir - 2 * costPts;
+        trades.push({ pnl: pnl, dir: pos.dir });
+        legs.push({ date: series[i].date, action: '平仓', price: px, base: meanS[i], dev: zS[i], pnl: pnl });
+        pos = null;
+      }
+      pending = null;
+    }
+
+    const z = zS[i];
+    if (z === null) continue;
+    if (!pos && !pending) {
+      if (z <= -k) pending = { type: 'open', dir: 1 };
+      else if (z >= k) pending = { type: 'open', dir: -1 };
+    } else if (pos && Math.abs(z) <= 0.2) {
+      pending = { type: 'close' };
+    }
+  }
+
+  const wins = trades.filter((t) => t.pnl > 0).length;
+  const totalPts = trades.reduce((a, t) => a + t.pnl, 0);
+
+  const lastI = series.length - 1;
+  const lastZ = zS[lastI];
+  let latest = '观望';
+  let latestClass = '';
+  if (pos) {
+    const floatPts = (spreads[lastI] - pos.price) * pos.dir;
+    latest = '持仓中 ' + (floatPts >= 0 ? '+' : '') + nf(floatPts, 1) + ' 点';
+    latestClass = floatPts >= 0 ? 'up' : 'down';
+  } else if (lastZ !== null && lastZ <= -k) {
+    latest = 'z=' + nf(lastZ, 2) + ' → 可关注买价差';
+    latestClass = 'up';
+  } else if (lastZ !== null && lastZ >= k) {
+    latest = 'z=' + nf(lastZ, 2) + ' → 可关注卖价差';
+    latestClass = 'down';
+  } else if (lastZ !== null) {
+    latest = 'z=' + nf(lastZ, 2) + ' → 未达阈值';
+  }
+
+  return {
+    series: series,
+    spreads: spreads,
+    meanS: meanS,
+    zS: zS,
+    legs: legs,
+    count: trades.length,
+    winRate: trades.length ? nf(wins / trades.length * 100, 1) + '%' : '-',
+    totalReturn: trades.length ? (totalPts >= 0 ? '+' : '') + nf(totalPts, 1) + ' 点' : '-',
+    returnUp: trades.length ? totalPts >= 0 : null,
+    latest: latest,
+    latestClass: latestClass,
+    openPos: pos
+  };
+}
+
+/* ==================== 主流程 ==================== */
+async function loadMarketData() {
+  const btn = $('runBtn');
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = '加载中...';
+  setBadge('正在拉取数据...');
+
+  const mode = $('strategyMode').value;
+  const N = Math.max(3, parseInt($('maPeriod').value, 10) || 20);
+  const thr = parseFloat($('thresholdVal').value);
+  const cost = parseFloat($('costVal').value) || 0;
+
+  try {
+    if (mode === 'etf') {
+      const secid = resolveStockSecId($('customStockCode').value);
+      const data = await fetchKline(secid, 1, 250);
+      if (data.rows.length < N + 5) throw new Error('历史数据不足 ' + (N + 5) + ' 根');
+      const res = runEtf(data.rows, N, thr, cost);
+
+      const labels = data.rows.map((r) => r.date.slice(2));
+      const buyPts = labels.map((_, i) => null);
+      const sellPts = labels.map((_, i) => null);
+      res.legs.forEach((l) => {
+        const idx = data.rows.findIndex((r) => r.date === l.date);
+        if (idx < 0) return;
+        if (l.action === '买入') buyPts[idx] = data.rows[idx].close;
+        else sellPts[idx] = data.rows[idx].close;
+      });
+
+      drawChart({
+        labels: labels,
+        main: data.rows.map((r) => r.close),
+        base: res.maSeries,
+        buyPts: buyPts,
+        sellPts: sellPts,
+        mainLabel: data.name + ' 收盘',
+        baseLabel: N + '日均线'
+      });
+
+      renderStats(res);
+      updateHeaders(true);
+      renderTable(['日期', '动作', '成交价', '均线基准', '偏离(%)', '单次盈亏'],
+        res.legs.map((l) => ({
+          date: l.date,
+          action: l.action,
+          price: nf(l.price, 3),
+          base: nf(l.base, 3),
+          dev: nf(l.dev, 2),
+          pnl: l.pnl,
+          pnlText: l.pnl === null ? '-' : ((l.pnl >= 0 ? '+' : '') + nf(l.pnl, 2) + '%')
+        })).reverse());
+
+      setBadge(data.name + ' · ' + data.rows[0].date + ' ~ ' + data.rows[data.rows.length - 1].date
+        + ' · ' + data.rows.length + ' 根日线');
+
+    } else {
+      const nearId = $('futNearCode').value.trim();
+      const farId = $('futFarCode').value.trim();
+      if (!nearId || !farId) throw new Error('请填写两个合约 secid');
+      const both = await Promise.all([
+        fetchKline(nearId, 0, 250),
+        fetchKline(farId, 0, 250)
+      ]);
+      const res = runFutures(both[0], both[1], N, thr, cost);
+
+      const labels = res.series.map((s) => s.date.slice(2));
+      const buyPts = labels.map(() => null);
+      const sellPts = labels.map(() => null);
+      res.legs.forEach((l) => {
+        const idx = res.series.findIndex((s) => s.date === l.date);
+        if (idx < 0) return;
+        if (l.action === '买入价差') buyPts[idx] = res.spreads[idx];
+        else if (l.action === '卖出价差') sellPts[idx] = res.spreads[idx];
+      });
+
+      drawChart({
+        labels: labels,
+        main: res.spreads,
+        base: res.meanS,
+        buyPts: buyPts,
+        sellPts: sellPts,
+        mainLabel: '价差（近−远）',
+        baseLabel: N + '日均值'
+      });
+
+      renderStats(res);
+      updateHeaders(false);
+      renderTable(['日期', '动作', '价差', '价差均值', 'z 值', '点数盈亏'],
+        res.legs.map((l) => ({
+          date: l.date,
+          action: l.action,
+          price: nf(l.price, 1),
+          base: nf(l.base, 1),
+          dev: nf(l.dev, 2),
+          pnl: l.pnl,
+          pnlText: l.pnl === null ? '-' : ((l.pnl >= 0 ? '+' : '') + nf(l.pnl, 1) + ' 点')
+        })).reverse());
+
+      const isContinuous = /[ms]$/i.test(nearId) || /[ms]$/i.test(farId);
+      setBadge(both[0].name + ' / ' + both[1].name
+        + ' · ' + res.series.length + ' 个重叠交易日',
+        isContinuous ? 'warn' : '');
+      if (isContinuous) {
+        setBadge('⚠ 使用主连/次主连（含换月跳空）· ' + res.series.length + ' 个重叠交易日', 'warn');
+      }
+    }
+  } catch (err) {
+    setBadge('出错：' + err.message, 'err');
+    $('signalTableBody').innerHTML = '<tr><td colspan="6" class="empty">' + err.message + '</td></tr>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+}
+
+/* ==================== 初始化 ==================== */
+window.addEventListener('DOMContentLoaded', () => {
+  switchMode();
+});
+</script>
+</body>
+</html>
